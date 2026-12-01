@@ -5,7 +5,8 @@ from __future__ import annotations
 from flask import Flask, jsonify, render_template, request
 
 from .config import AppConfig
-from .engine import BranchNotFound, EngineError, InferenceEngine
+from .engine import (AppendAborted, BranchBusy, BranchNotFound, EngineError,
+                     InferenceEngine)
 from .paged_cache import CacheFullError
 
 
@@ -33,6 +34,14 @@ def create_app(config: AppConfig | None = None,
     @app.errorhandler(BranchNotFound)
     def _not_found(exc):
         return jsonify({"error": "not_found", "message": str(exc)}), 404
+
+    @app.errorhandler(BranchBusy)
+    def _busy(exc):
+        return jsonify({"error": "append_in_progress", "message": str(exc)}), 409
+
+    @app.errorhandler(AppendAborted)
+    def _aborted(exc):
+        return jsonify({"error": "append_aborted", "message": str(exc)}), 409
 
     @app.get("/")
     def index():

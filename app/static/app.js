@@ -81,6 +81,9 @@ function renderBranches(state) {
     <div class="branch" data-id="${b.branch_id}">
       <div class="branch-head">
         <span class="bid">分支 #${b.branch_id}</span>
+        ${b.running
+          ? `<span class="tag running">续写中…（追加 ${b.pending?.n_tokens ?? ""} 个 token，已预留 ${b.pending?.reserved_pages ?? 0} 页）</span>`
+          : ""}
         <span class="tag pages">逻辑页 ${b.logical_pages}（页表 ${b.page_table.join(" → ") || "空"}）</span>
         <span class="tag">序列长度 ${b.length}</span>
         <span class="tag">已追加 ${b.append_count} 次</span>
@@ -92,10 +95,10 @@ function renderBranches(state) {
           .map((t) => `${t.token_id}(${t.logit.toFixed(3)})`).join("，")}</span>
       </div>
       <div class="append-row">
-        <input type="text" class="append-input" placeholder="追加 token ID，如 4, 5" />
-        <button type="button" class="append-btn">追加续写</button>
-        <button type="button" class="ghost verify-btn">校验：与从头推理对比</button>
-        <button type="button" class="danger close-btn">关闭分支并回收</button>
+        <input type="text" class="append-input" placeholder="追加 token ID，如 4, 5" ${b.running ? "disabled" : ""} />
+        <button type="button" class="append-btn" ${b.running ? "disabled" : ""}>追加续写</button>
+        <button type="button" class="ghost verify-btn" ${b.running ? "disabled" : ""}>校验：与从头推理对比</button>
+        <button type="button" class="danger close-btn">${b.running ? "关闭分支并中止续写" : "关闭分支并回收"}</button>
         <span class="verify-out"></span>
       </div>
       ${b.history.length ? `<div class="history">追加记录：${b.history
@@ -115,11 +118,39 @@ function renderBranches(state) {
   });
 }
 
+let pollTimer = null;
+
 async function refresh() {
   const state = await callApi("GET", "/api/state");
   renderConfig(state);
   renderCache(state);
   renderBranches(state);
+  schedulePoll(state);
+  return state;
+}
+
+function schedulePoll(state) {
+  // 只要还有分支在续写，就持续轮询——长解码期间页面也能看到最新分支与页池状态
+  const anyRunning = state.branches.some((b) => b.running);
+  if (anyRunning && pollTimer === null) {
+    pollTimer = setInterval(async () => {
+      try {
+        const s = await callApi("GET", "/api/state");
+        renderConfig(s);
+        renderCache(s);
+        renderBranches(s);
+        if (!s.branches.some((b) => b.running)) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      } catch (err) {
+        // 轮询失败不打断页面，下一轮再试
+      }
+    }, 1000);
+  } else if (!anyRunning && pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
 }
 
 async function onCreate(e) {
@@ -157,24 +188,32 @@ async function doAppend(id, card) {
     showToast(`分支 #${id} 追加成功，当前长度 ${data.branch.length}`, "success");
     renderCache(data.state);
     renderBranches(data.state);
+    schedulePoll(data.state);
   } catch (err) {
-    if (err.status === 409) {
+    if (err.status === 409 && err.data && err.data.error === "append_aborted") {
+      showToast(`分支 #${id}：${err.message}`, "error");
+    } else if (err.status === 409 && err.data && err.data.error === "append_in_progress") {
+      showToast(`分支 #${id}：${err.message}`, "info");
+    } else if (err.status === 409) {
       showToast(`分支 #${id}：${err.message}（本次追加已拒绝，分支进度不变）`, "error");
     } else {
       showToast(err.message, "error");
     }
-    refresh();
+    refresh().catch(() => {});
   }
 }
 
 async function doClose(id) {
   try {
     const data = await callApi("DELETE", `/api/branches/${id}`);
-    showToast(`分支 #${id} 已关闭，回收 ${data.result.reclaimed_pages} 个无人引用的物理页`, "success");
+    const tail = data.result.aborted_append ? "（正在续写的追加已中止，晚到结果不会写回）" : "";
+    showToast(`分支 #${id} 已关闭，回收 ${data.result.reclaimed_pages} 个无人引用的物理页${tail}`, "success");
     renderCache(data.state);
     renderBranches(data.state);
+    schedulePoll(data.state);
   } catch (err) {
     showToast(err.message, "error");
+    refresh().catch(() => {});
   }
 }
 

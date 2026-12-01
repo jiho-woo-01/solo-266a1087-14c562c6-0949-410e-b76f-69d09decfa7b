@@ -94,6 +94,16 @@ button.ghost:hover { background: #38466b; }
 }
 .tag.pages { background: #1d3557; color: #9ec1ff; }
 .tag.refused { background: #4a2028; color: #ff9aa6; }
+.tag.running {
+  background: #23402f; color: #7ee2b8;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+input:disabled { opacity: 0.5; }
 
 .seq {
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
